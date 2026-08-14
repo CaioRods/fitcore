@@ -1,0 +1,16 @@
+# Cluster Postgres local criado por scripts/db.sh
+.db/
+
+node_modules/
+.env
+.env.local
+.DS_Store
+
+# Saídas de build
+dist/
+.expo/
+build/
+out/
+
+# Estado local da nuvem de demonstração
+apps/cloud/data/

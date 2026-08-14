@@ -1,0 +1,10 @@
+{
+  "extends": "expo/tsconfig.base",
+  "compilerOptions": {
+    "strict": true,
+    // O pacote núcleo é consumido direto do código-fonte (sem passo de build),
+    // e seus imports internos usam extensão explícita para rodar também no
+    // Node do agente. Esta flag é o que permite ao app ler esses arquivos.
+    "allowImportingTsExtensions": true
+  }
+}

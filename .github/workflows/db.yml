@@ -1,0 +1,66 @@
+name: db
+
+on:
+  pull_request:
+    paths: ['supabase/**']
+  push:
+    branches: [main]
+
+jobs:
+  migrations:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+        ports: ['5432:5432']
+
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # As migrations trazem um shim de auth, então rodam em Postgres puro.
+      - name: Aplicar migrations
+        run: |
+          for f in supabase/migrations/*.sql; do
+            echo "==> $f"
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f "$f"
+          done
+
+      # Falha o build se alguma tabela nova ficou sem RLS. É a checagem mais
+      # barata do repositório e a que evita vazamento entre academias.
+      - name: Cobertura de RLS
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/rls_coverage.sql
+
+      # A cobertura prova que as políticas existem; este prova que elas fazem a
+      # coisa certa — duas academias concorrentes, uma tentando ler a outra.
+      - name: Isolamento entre tenants
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/tenant_isolation.sql
+
+      # A fila do agente é at-least-once: o mesmo giro chega duas vezes e não
+      # pode duplicar permanência nem pontuação.
+      - name: Ingestão do agente
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/agent_ingestion.sql
+
+      # Dinheiro errado destrói a confiança na hora: job rodando duas vezes,
+      # juros acumulando, webhook reentregue, ex-aluno recebendo boleto.
+      - name: Motor de cobrança
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/billing_jobs.sql
+
+      # Migrations são imutáveis: reaplicar do zero tem que dar o mesmo schema.
+      - name: Reaplicar do zero
+        run: |
+          psql "$DATABASE_URL" -c 'drop schema public cascade; create schema public;'
+          psql "$DATABASE_URL" -c 'drop schema if exists app cascade;'
+          for f in supabase/migrations/*.sql; do
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f "$f"
+          done

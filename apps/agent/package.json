@@ -1,0 +1,30 @@
+{
+  "name": "@fitcore/agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Agente local da catraca \u2014 decide o acesso dentro da academia, sem depender da nuvem",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "node --experimental-strip-types src/main.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "rehearsal": "node scripts/rehearsal.mjs",
+    "build": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@fitcore/core": "file:../../packages/core"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  },
+  "main": "dist/index.js",
+  "exports": {
+    ".": "./dist/index.js",
+    "./*": "./dist/*"
+  }
+}

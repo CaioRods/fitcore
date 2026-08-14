@@ -1,0 +1,23 @@
+{
+  "name": "@fitcore/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "FitCore para PC — painel da academia com o agente da catraca embutido",
+  "main": "src/main.cjs",
+  "scripts": {
+    "dev": "electron .",
+    "build": "electron-builder --win --mac"
+  },
+  "dependencies": {
+    "@fitcore/agent": "file:../agent"
+  },
+  "devDependencies": {
+    "electron": "^43.4.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.fitcore.desktop",
+    "productName": "FitCore"
+  },
+  "productName": "FitCore"
+}
