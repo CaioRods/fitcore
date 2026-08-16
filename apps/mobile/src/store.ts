@@ -7,6 +7,7 @@
  * neles. O que IMPEDE continua sendo a política no banco.
  */
 import { useSyncExternalStore } from 'react'
+import AsyncStorage from '@react-native-async-storage/async-storage'
 import {
   decideAccess,
   pointsForCheckIn,
@@ -16,6 +17,7 @@ import {
   type Weekday,
 } from '@fitcore/core'
 import { bmi } from './format'
+import * as cloud from './cloud'
 import { applyPalette, type PaletteId } from './theme'
 
 export type Role = 'member' | 'trainer' | 'owner'
@@ -437,14 +439,98 @@ const state: State = {
 const listeners = new Set<() => void>()
 let version = 0
 
+/**
+ * Toda mutação passa por aqui, então gravar aqui é o que garante que nenhuma
+ * escapa. Espalhar `persist()` pelas 19 mutações seria convidar a próxima a
+ * esquecer — e a que esquecesse produziria o pior defeito possível: um dado que
+ * some sozinho ao recarregar, sem erro nenhum na tela.
+ */
 function emit() {
   version++
+  persist()
   listeners.forEach((l) => l())
 }
 
 function subscribe(l: () => void) {
   listeners.add(l)
   return () => listeners.delete(l)
+}
+
+// -----------------------------------------------------------------------------
+// Persistência
+// -----------------------------------------------------------------------------
+/**
+ * O estado sobrevive ao recarregamento.
+ *
+ * Sem isto, cadastrar um aluno pelo celular do treinador e fechar o aplicativo
+ * apagava o convite — a pessoa recebia um código no papel que já não existia
+ * mais. É o mesmo defeito de um caderno que se apaga sozinho.
+ *
+ * Só o que muda é gravado. Treino prescrito, heatmap e catálogo de exercícios
+ * vêm da semente e não valem o custo de serializar a cada clique.
+ */
+const STORAGE_KEY = 'fitcore.app.v1'
+
+type Persisted = Pick<
+  State,
+  'gyms' | 'members' | 'invites' | 'checkins' | 'invoices' | 'equipment' | 'logs' | 'measurements' | 'goals'
+>
+
+/**
+ * `localStorage` no web, `AsyncStorage` no aparelho.
+ *
+ * A gravação síncrona do navegador é o que permite chamar `persist()` de dentro
+ * de uma mutação sem tornar tudo assíncrono; no nativo a escrita é disparada e
+ * não esperada, que é aceitável para dado de demonstração.
+ */
+function persist() {
+  const data: Persisted = {
+    gyms: state.gyms,
+    members: state.members,
+    invites: state.invites,
+    checkins: state.checkins,
+    invoices: state.invoices,
+    equipment: state.equipment,
+    logs: state.logs,
+    measurements: state.measurements,
+    goals: state.goals,
+  }
+  try {
+    const json = JSON.stringify(data)
+    if (typeof localStorage !== 'undefined') localStorage.setItem(STORAGE_KEY, json)
+    else void AsyncStorage.setItem(STORAGE_KEY, json)
+  } catch {
+    // Cota estourada ou armazenamento bloqueado: a sessão segue em memória.
+    // Perder a persistência não pode derrubar o aplicativo.
+  }
+}
+
+function hydrate(json: string | null) {
+  if (!json) return
+  try {
+    const saved = JSON.parse(json) as Partial<Persisted>
+    for (const [key, value] of Object.entries(saved)) {
+      if (Array.isArray(value) && value.length > 0) {
+        ;(state as unknown as Record<string, unknown>)[key] = value
+      }
+    }
+    emit()
+  } catch {
+    // Formato antigo ou arquivo corrompido: descarta e segue com a semente.
+    if (typeof localStorage !== 'undefined') localStorage.removeItem(STORAGE_KEY)
+  }
+}
+
+/** Chamado uma vez na abertura, antes de a primeira tela decidir o que mostrar. */
+export async function restore(): Promise<void> {
+  if (typeof localStorage !== 'undefined') hydrate(localStorage.getItem(STORAGE_KEY))
+  else hydrate(await AsyncStorage.getItem(STORAGE_KEY))
+}
+
+/** Volta o aplicativo ao estado de fábrica. */
+export async function resetToSeed(): Promise<void> {
+  if (typeof localStorage !== 'undefined') localStorage.removeItem(STORAGE_KEY)
+  else await AsyncStorage.removeItem(STORAGE_KEY)
 }
 
 export function useStore<T>(selector: (st: State) => T): T {
@@ -895,6 +981,85 @@ export function joinByCode(raw: string): JoinResult {
   }
 }
 
+/**
+ * Entrada por código, consultando também a nuvem.
+ *
+ * A base local só conhece quem foi cadastrado aqui dentro. Quem foi cadastrado
+ * no balcão — que é o caminho normal — vive no outro aplicativo, e sem esta
+ * consulta o código legítimo dele seria recusado como se fosse inválido.
+ *
+ * Local primeiro: é instantâneo, e a maioria dos casos resolve nele.
+ */
+export async function joinByCodeRemote(raw: string): Promise<JoinResult> {
+  const local = joinByCode(raw)
+  if (local.ok) {
+    void cloud.claimInvite(local.member.code)
+    return local
+  }
+
+  const remote = await cloud.resolveInvite(raw)
+  if (!remote) return local
+
+  return adoptRemote(remote)
+}
+
+export async function joinByCredentialsRemote(login: string, password: string): Promise<JoinResult> {
+  const local = joinByCredentials(login, password)
+  if (local.ok) return local
+
+  const remote = await cloud.resolveCredentials(login, password)
+  if (!remote) return local
+
+  return adoptRemote(remote)
+}
+
+/**
+ * Traz para a base local um vínculo que nasceu do outro lado.
+ *
+ * A partir daqui o aluno é um aluno como qualquer outro: aparece no ranking,
+ * tem check-in, tem ficha. A origem dele deixa de importar.
+ */
+function adoptRemote(remote: cloud.RemoteInvite): JoinResult {
+  const { invite, member, gym } = remote
+
+  if (member.status === 'cancelled') {
+    return { ok: false, reason: 'Esta matrícula está cancelada. Fale com a recepção.' }
+  }
+
+  const resolvedGym: Gym = gym ??
+    getGym(member.gymId) ?? {
+      id: member.gymId,
+      name: 'Minha academia',
+      logo: '🏋️',
+      logoUri: null,
+      paletteId: 'lime',
+      capacityMax: 90,
+      createdAt: new Date().toISOString().slice(0, 10),
+    }
+
+  if (!state.gyms.some((g) => g.id === resolvedGym.id)) state.gyms.push(resolvedGym)
+  if (!state.members.some((m) => m.id === member.id)) state.members.push(member)
+  if (!state.invites.some((i) => i.code.toUpperCase() === invite.code.toUpperCase())) {
+    state.invites.push({ ...invite, gymId: resolvedGym.id, memberId: member.id })
+  }
+
+  applyPalette(resolvedGym.paletteId)
+  void cloud.claimInvite(invite.code)
+  emit()
+
+  return {
+    ok: true,
+    gym: resolvedGym,
+    member,
+    session: {
+      membershipId: member.id,
+      profileName: member.name,
+      role: member.role,
+      gymId: resolvedGym.id,
+    },
+  }
+}
+
 /** Caminho alternativo: login e senha definidos no cadastro. */
 export function joinByCredentials(login: string, password: string): JoinResult {
   const invite = state.invites.find(
@@ -1004,6 +1169,10 @@ export function createMember(
     status: 'open',
     pixCode: `00020126580014BR.GOV.BCB.PIX0136${invite.code.toLowerCase()}6304FFFF`,
   })
+
+  // O código precisa valer no painel do balcão também: quem cadastrou pelo
+  // celular do treinador não vai avisar a recepção aluno por aluno.
+  void cloud.publishInvite(invite, member, gym)
 
   emit()
   return { member, invite }

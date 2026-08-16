@@ -4,7 +4,7 @@ import { Platform, Pressable, TextInput, View } from 'react-native'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { CameraView, useCameraPermissions } from 'expo-camera'
 import { useAuth } from '../src/session'
-import { joinByCode, joinByCredentials, type JoinResult } from '../src/store'
+import { joinByCodeRemote, joinByCredentialsRemote, type JoinResult } from '../src/store'
 import {
   Badge,
   Body,
@@ -42,14 +42,23 @@ export default function Entrar() {
   const [error, setError] = useState<string | null>(null)
   const [joined, setJoined] = useState<Extract<JoinResult, { ok: true }> | null>(null)
   const [permission, requestPermission] = useCameraPermissions()
+  const [checking, setChecking] = useState(false)
 
-  function handle(result: JoinResult) {
-    if (!result.ok) {
-      setError(result.reason)
-      return
-    }
+  /**
+   * O código pode estar na base local ou ter sido emitido no balcão. Quem
+   * digita não sabe a diferença, e não deveria: os dois caminhos entram pela
+   * mesma porta, e a consulta remota só acontece se a local não achar.
+   */
+  async function attempt(run: () => Promise<JoinResult>) {
+    setChecking(true)
     setError(null)
-    setJoined(result)
+    try {
+      const result = await run()
+      if (!result.ok) setError(result.reason)
+      else setJoined(result)
+    } finally {
+      setChecking(false)
+    }
   }
 
   function enter() {
@@ -179,8 +188,10 @@ export default function Entrar() {
                 style={{ flex: 1 }}
                 barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
                 onBarcodeScanned={({ data }) => {
-                  if (joined) return
-                  handle(joinByCode(data))
+                  // A câmera dispara em rajada enquanto o QR está enquadrado:
+                  // sem esta guarda, o mesmo código entraria dezenas de vezes.
+                  if (joined || checking) return
+                  void attempt(() => joinByCodeRemote(data))
                 }}
               />
             </View>
@@ -201,11 +212,11 @@ export default function Entrar() {
             autoCapitalize="characters"
           />
           <Button
-            title="Entrar"
+            title={checking ? 'Procurando…' : 'Entrar'}
             variant="primary"
             style={{ marginTop: s.md }}
-            disabled={code.trim().length < 4}
-            onPress={() => handle(joinByCode(code))}
+            disabled={code.trim().length < 4 || checking}
+            onPress={() => void attempt(() => joinByCodeRemote(code))}
           />
         </Card>
       )}
@@ -216,11 +227,11 @@ export default function Entrar() {
           <Input value={login} onChange={setLogin} placeholder="login" autoCapitalize="none" />
           <Input value={password} onChange={setPassword} placeholder="senha" secure />
           <Button
-            title="Entrar"
+            title={checking ? 'Verificando…' : 'Entrar'}
             variant="primary"
             style={{ marginTop: s.md }}
-            disabled={!login.trim() || !password}
-            onPress={() => handle(joinByCredentials(login, password))}
+            disabled={!login.trim() || !password || checking}
+            onPress={() => void attempt(() => joinByCredentialsRemote(login, password))}
           />
         </Card>
       )}

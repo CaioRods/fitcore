@@ -57,6 +57,21 @@ function save() {
   }
 }
 
+/**
+ * Convite + aluno + academia numa resposta só.
+ *
+ * O app precisa dos três para entrar: o vínculo, quem é a pessoa e de qual
+ * academia vestir a marca. Três chamadas separadas dariam três oportunidades
+ * de a rede falhar no meio e deixar a tela num estado sem sentido.
+ */
+function hydrate(invite) {
+  if (!invite) return { found: false }
+  const memberId = invite.membershipId ?? invite.memberId
+  const member = state.members.find((m) => m.id === memberId) ?? null
+  const gym = state.gyms.find((g) => g.id === (member?.gymId ?? invite.gymId)) ?? null
+  return { found: true, invite, member, gym }
+}
+
 // -----------------------------------------------------------------------------
 // Rotas
 // -----------------------------------------------------------------------------
@@ -100,22 +115,17 @@ const routes = {
   'GET /invites/resolve': (_body, query) => {
     const raw = (query.get('code') ?? '').trim()
     const code = (raw.match(/code=([A-Za-z0-9-]+)/)?.[1] ?? raw).toUpperCase()
-    const invite = state.invites.find((x) => x.code.toUpperCase() === code)
-    if (!invite) return { found: false }
-
-    const member = state.members.find((m) => m.id === invite.membershipId || m.id === invite.memberId)
-    return { found: true, invite, member: member ?? null }
+    return hydrate(state.invites.find((x) => x.code.toUpperCase() === code))
   },
 
   'POST /invites/login': (body) => {
     const login = String(body?.login ?? '').trim().toLowerCase()
     const password = String(body?.password ?? '')
-    const invite = state.invites.find(
-      (x) => String(x.login ?? '').toLowerCase() === login && x.password === password,
+    return hydrate(
+      state.invites.find(
+        (x) => String(x.login ?? '').toLowerCase() === login && x.password === password,
+      ),
     )
-    if (!invite) return { found: false }
-    const member = state.members.find((m) => m.id === invite.membershipId || m.id === invite.memberId)
-    return { found: true, invite, member: member ?? null }
   },
 
   /** Marca o convite como usado — mostra no balcão quem já instalou o app. */

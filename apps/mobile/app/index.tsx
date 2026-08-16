@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { router } from 'expo-router'
 import { View } from 'react-native'
 import Ionicons from '@expo/vector-icons/Ionicons'
@@ -37,10 +38,35 @@ const ROLE_LABEL: Record<Role, string> = { member: 'aluno', trainer: 'treinador'
  */
 export default function Entry() {
   useTheme()
-  const { signIn } = useAuth()
+  const { session, loading, signIn } = useAuth()
 
   // A regra dos 5%: sessões penduradas são fechadas na abertura do app.
   autoCloseStaleSessions()
+
+  /**
+   * Quem já entrou não vê a porta de entrada de novo.
+   *
+   * A sessão era gravada e restaurada, mas ninguém agia sobre ela aqui: o
+   * aluno recarregava a página e caía na tela de código, como se tivesse sido
+   * deslogado. Guardar a sessão sem usá-la é o mesmo que não guardar.
+   *
+   * Num efeito, e não durante o render: navegar enquanto a árvore monta é o que
+   * produzia o laço de atualização infinito das telas de rota.
+   */
+  useEffect(() => {
+    if (loading || !session) return
+    router.replace(session.role === 'member' ? '/(aluno)' : '/(staff)')
+  }, [loading, session])
+
+  // Evita o piscar da tela de entrada enquanto o disco ainda está sendo lido.
+  if (loading || session) {
+    return (
+      <Screen>
+        <View />
+      </Screen>
+    )
+  }
+
 
   function enterDemo(id: string, role: Role) {
     const member = getMember(id)

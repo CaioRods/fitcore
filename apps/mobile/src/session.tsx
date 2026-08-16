@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { getGym, type Session } from './store'
+import { getGym, restore as restoreStore, type Session } from './store'
 import { applyPalette } from './theme'
 
 /**
@@ -32,7 +32,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // com a cor certa, não piscar em lima e depois virar âmbar.
   useEffect(() => {
     let cancelled = false
-    AsyncStorage.getItem(KEY)
+
+    // A ordem importa: o estado da loja tem que voltar ANTES da sessão. Se a
+    // sessão for restaurada primeiro, `getGym` procura numa base que ainda é a
+    // semente, não acha a academia de quem entrou por código, e o aluno cai na
+    // tela de entrada sem entender por quê.
+    restoreStore()
+      .then(() => AsyncStorage.getItem(KEY))
       .then((raw) => {
         if (cancelled || !raw) return
         const restored = JSON.parse(raw) as Session

@@ -14,6 +14,7 @@
  * é `api` em `./index` — nenhum componente conhece este módulo.
  */
 import { mockDb } from './mock'
+import { publishInvite } from './cloud'
 import type {
   AccessEvent,
   Alert,
@@ -190,6 +191,8 @@ export function regenerateInvite(membershipId: string): Invite {
   }
   db.invites.push(invite)
   emit()
+  // A segunda via só serve se o aplicativo do aluno enxergar o código novo.
+  if (member) void publishInvite(invite, member, db.unit)
   return invite
 }
 
@@ -310,7 +313,20 @@ export function createMember(input: NewMemberInput): { member: Member; invite: I
   db.snapshot.money.expectedTodayCents += input.firstChargeCents
   rebuildAlerts()
   emit()
+
+  // Sem aguardar: a matrícula já está feita, e a recepcionista não pode ficar
+  // olhando um botão girando por causa de um processo auxiliar.
+  void publishInvite(invite, member, db.unit)
+
   return { member, invite }
+}
+
+/** Reemite na nuvem — usado quando o aluno diz que o código não abre o app. */
+export function republishInvite(membershipId: string): Promise<boolean> {
+  const invite = inviteFor(membershipId)
+  const member = db.members.find((m) => m.id === membershipId)
+  if (!invite || !member) return Promise.resolve(false)
+  return publishInvite(invite, member, db.unit)
 }
 
 export function updateMember(id: string, patch: Partial<Member>) {
